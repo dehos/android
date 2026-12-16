@@ -147,10 +147,23 @@ class MainActivity : AppCompatActivity() {
         persistState()
         destroyWebViews()
 
+        val wv = createWebView(slot)
+        // Pastikan WebView benar-benar memakai profil akun ini. Jika tidak, berhenti
+        // supaya login tidak tercampur antar akun.
+        if (WebViewCompat.getProfile(wv).name != AccountStore.profileName(slot)) {
+            wv.destroy()
+            currentSlot = -1
+            refreshChips()
+            Toast.makeText(
+                this,
+                "Profil terpisah gagal dipasang. Jangan login dulu.",
+                Toast.LENGTH_LONG
+            ).show()
+            return
+        }
+
         currentSlot = slot
         store.lastSlot = slot
-
-        val wv = createWebView(slot)
         webView = wv
         attach(wv)
         wv.loadUrl(store.url(slot) ?: START_URL)
@@ -190,9 +203,11 @@ class MainActivity : AppCompatActivity() {
 
     @SuppressLint("SetJavaScriptEnabled")
     private fun createWebView(slot: Int): WebView {
+        // Buat profilnya dulu supaya pasti ada, baru dipasang ke WebView.
+        val profile = profileOf(slot)
         val wv = WebView(this)
         // Harus dipanggil sebelum WebView dipakai untuk apa pun.
-        WebViewCompat.setProfile(wv, AccountStore.profileName(slot))
+        WebViewCompat.setProfile(wv, profile.name)
 
         val s = wv.settings
         s.javaScriptEnabled = true
@@ -202,7 +217,7 @@ class MainActivity : AppCompatActivity() {
         s.allowFileAccess = false
         s.userAgentString = browserUserAgent(s.userAgentString)
 
-        val cookies = profileOf(slot).cookieManager
+        val cookies = profile.cookieManager
         cookies.setAcceptCookie(true)
         cookies.setAcceptThirdPartyCookies(wv, true)
 
@@ -223,6 +238,8 @@ class MainActivity : AppCompatActivity() {
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 rememberUrl(view, url)
+                // Simpan cookie login ke disk segera, jangan menunggu aplikasi ditutup.
+                runCatching { profile.cookieManager.flush() }
             }
         }
 
