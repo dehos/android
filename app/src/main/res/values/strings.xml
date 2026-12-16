@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Claude 10 Browser</string>
+    <string name="widget_description">Buka salah satu dari 10 akun dengan sekali ketuk</string>
+</resources>

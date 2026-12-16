@@ -1,0 +1,448 @@
+package id.dehos.claude10
+
+import android.annotation.SuppressLint
+import android.appwidget.AppWidgetManager
+import android.content.ComponentName
+import android.content.Intent
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.net.Uri
+import android.os.Bundle
+import android.os.Message
+import android.text.InputFilter
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
+import android.widget.LinearLayout
+import android.widget.PopupMenu
+import android.widget.ProgressBar
+import android.widget.TextView
+import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.webkit.Profile
+import androidx.webkit.ProfileStore
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
+
+class MainActivity : AppCompatActivity() {
+
+    private lateinit var store: AccountStore
+    private lateinit var chipRow: LinearLayout
+    private lateinit var chipScroll: HorizontalScrollView
+    private lateinit var webContainer: FrameLayout
+    private lateinit var progress: ProgressBar
+
+    private var webView: WebView? = null
+    private val popups = mutableListOf<WebView>()
+    private var currentSlot = -1
+    private var profilesSupported = false
+
+    private var filePathCallback: ValueCallback<Array<Uri>>? = null
+    private val fileChooser =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            val uris = WebChromeClient.FileChooserParams.parseResult(result.resultCode, result.data)
+            filePathCallback?.onReceiveValue(uris)
+            filePathCallback = null
+        }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_main)
+
+        store = AccountStore(this)
+        chipRow = findViewById(R.id.chipRow)
+        chipScroll = findViewById(R.id.chipScroll)
+        webContainer = findViewById(R.id.webContainer)
+        progress = findViewById(R.id.progress)
+
+        val root = findViewById<View>(R.id.root)
+        WindowCompat.getInsetsController(window, root).apply {
+            isAppearanceLightStatusBars = false
+            isAppearanceLightNavigationBars = false
+        }
+        ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
+            val bars = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.ime()
+            )
+            v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            WindowInsetsCompat.CONSUMED
+        }
+
+        findViewById<View>(R.id.menuBtn).setOnClickListener { showMenu(it) }
+
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                val topPopup = popups.lastOrNull()
+                val main = webView
+                when {
+                    topPopup != null -> closePopup(topPopup)
+                    main != null && main.canGoBack() -> main.goBack()
+                    else -> finish()
+                }
+            }
+        })
+
+        profilesSupported = WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)
+        buildChips()
+
+        if (!profilesSupported) {
+            showUnsupportedMessage()
+            return
+        }
+
+        val requested = intent?.getIntExtra(EXTRA_SLOT, -1) ?: -1
+        val startSlot = if (requested in 0 until AccountStore.SLOT_COUNT) requested else store.lastSlot
+        openSlot(startSlot)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val slot = intent.getIntExtra(EXTRA_SLOT, -1)
+        if (profilesSupported && slot in 0 until AccountStore.SLOT_COUNT) openSlot(slot)
+    }
+
+    override fun onPause() {
+        super.onPause()
+        persistState()
+        webView?.onPause()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        webView?.onResume()
+    }
+
+    override fun onDestroy() {
+        persistState()
+        destroyWebViews()
+        super.onDestroy()
+    }
+
+    // ---------------------------------------------------------------- akun
+
+    private fun profileOf(slot: Int): Profile =
+        ProfileStore.getInstance().getOrCreateProfile(AccountStore.profileName(slot))
+
+    private fun openSlot(slot: Int) {
+        if (!profilesSupported) return
+        if (slot == currentSlot && webView != null) return
+
+        persistState()
+        destroyWebViews()
+
+        currentSlot = slot
+        store.lastSlot = slot
+
+        val wv = createWebView(slot)
+        webView = wv
+        attach(wv)
+        wv.loadUrl(store.url(slot) ?: START_URL)
+
+        refreshChips()
+        scrollToChip(slot)
+    }
+
+    private fun persistState() {
+        if (currentSlot < 0) return
+        rememberUrl(webView, webView?.url)
+        runCatching { profileOf(currentSlot).cookieManager.flush() }
+    }
+
+    private fun rememberUrl(view: WebView?, url: String?) {
+        if (view == null || view !== webView || currentSlot < 0 || url == null) return
+        val host = Uri.parse(url).host ?: return
+        if (host == "claude.ai" || host.endsWith(".claude.ai")) {
+            store.setUrl(currentSlot, url)
+        }
+    }
+
+    private fun clearSlotData(slot: Int) {
+        val profile = profileOf(slot)
+        profile.webStorage.deleteAllData()
+        profile.geolocationPermissions.clearAll()
+        webView?.clearCache(true)
+        webView?.clearHistory()
+        store.setUrl(slot, null)
+        profile.cookieManager.removeAllCookies {
+            webView?.loadUrl(START_URL)
+        }
+        Toast.makeText(this, "Data ${store.label(slot)} dihapus", Toast.LENGTH_SHORT).show()
+    }
+
+    // ------------------------------------------------------------- WebView
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun createWebView(slot: Int): WebView {
+        val wv = WebView(this)
+        // Harus dipanggil sebelum WebView dipakai untuk apa pun.
+        WebViewCompat.setProfile(wv, AccountStore.profileName(slot))
+
+        val s = wv.settings
+        s.javaScriptEnabled = true
+        s.domStorageEnabled = true
+        s.javaScriptCanOpenWindowsAutomatically = true
+        s.setSupportMultipleWindows(true)
+        s.allowFileAccess = false
+        s.userAgentString = browserUserAgent(s.userAgentString)
+
+        val cookies = profileOf(slot).cookieManager
+        cookies.setAcceptCookie(true)
+        cookies.setAcceptThirdPartyCookies(wv, true)
+
+        wv.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(
+                view: WebView,
+                request: WebResourceRequest
+            ): Boolean {
+                val uri = request.url
+                return when (uri.scheme) {
+                    "http", "https", "about", "blob", "data" -> false
+                    else -> {
+                        runCatching { startActivity(Intent(Intent.ACTION_VIEW, uri)) }
+                        true
+                    }
+                }
+            }
+
+            override fun onPageFinished(view: WebView?, url: String?) {
+                rememberUrl(view, url)
+            }
+        }
+
+        wv.webChromeClient = object : WebChromeClient() {
+            override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                if (view !== webView) return
+                progress.progress = newProgress
+                progress.visibility = if (newProgress in 1..99) View.VISIBLE else View.GONE
+            }
+
+            override fun onCreateWindow(
+                view: WebView,
+                isDialog: Boolean,
+                isUserGesture: Boolean,
+                resultMsg: Message
+            ): Boolean {
+                val popup = createWebView(currentSlot)
+                popups.add(popup)
+                attach(popup)
+                val transport = resultMsg.obj as WebView.WebViewTransport
+                transport.webView = popup
+                resultMsg.sendToTarget()
+                return true
+            }
+
+            override fun onCloseWindow(window: WebView?) {
+                if (window != null && popups.contains(window)) closePopup(window)
+            }
+
+            override fun onShowFileChooser(
+                webView: WebView?,
+                callback: ValueCallback<Array<Uri>>?,
+                params: FileChooserParams?
+            ): Boolean {
+                if (callback == null || params == null) return false
+                filePathCallback?.onReceiveValue(null)
+                filePathCallback = callback
+                return try {
+                    fileChooser.launch(params.createIntent())
+                    true
+                } catch (e: Exception) {
+                    filePathCallback = null
+                    false
+                }
+            }
+        }
+        return wv
+    }
+
+    /** Hapus penanda "; wv" supaya Google tidak langsung menolak login di WebView. */
+    private fun browserUserAgent(default: String): String =
+        default.replace("; wv", "").replace(Regex("Version/\\d+(\\.\\d+)*\\s"), "")
+
+    private fun attach(wv: WebView) {
+        // Sisipkan di bawah progress bar (progress selalu anak terakhir).
+        webContainer.addView(
+            wv,
+            webContainer.childCount - 1,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        )
+    }
+
+    private fun closePopup(popup: WebView) {
+        popups.remove(popup)
+        webContainer.removeView(popup)
+        popup.stopLoading()
+        popup.destroy()
+    }
+
+    private fun destroyWebViews() {
+        for (popup in popups.toList()) closePopup(popup)
+        webView?.let {
+            webContainer.removeView(it)
+            it.stopLoading()
+            it.destroy()
+        }
+        webView = null
+        progress.visibility = View.GONE
+    }
+
+    private fun showUnsupportedMessage() {
+        val msg = TextView(this).apply {
+            text = "WebView di perangkat ini belum mendukung profil terpisah.\n\n" +
+                "Perbarui \"Android System WebView\" atau Chrome lewat Play Store, " +
+                "lalu buka aplikasi ini lagi."
+            setTextColor(Color.parseColor("#222222"))
+            textSize = 16f
+            gravity = Gravity.CENTER
+            setPadding(dp(24), dp(24), dp(24), dp(24))
+        }
+        webContainer.addView(msg, 0)
+    }
+
+    // ----------------------------------------------------------------- UI
+
+    private fun buildChips() {
+        chipRow.removeAllViews()
+        for (slot in 0 until AccountStore.SLOT_COUNT) {
+            val chip = TextView(this).apply {
+                setTextColor(Color.WHITE)
+                textSize = 13f
+                maxLines = 1
+                gravity = Gravity.CENTER
+                setPadding(dp(14), dp(8), dp(14), dp(8))
+                setOnClickListener { openSlot(slot) }
+                setOnLongClickListener {
+                    showRenameDialog(slot)
+                    true
+                }
+            }
+            val lp = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { setMargins(dp(4), dp(8), dp(4), dp(8)) }
+            chipRow.addView(chip, lp)
+        }
+        refreshChips()
+    }
+
+    private fun refreshChips() {
+        for (slot in 0 until AccountStore.SLOT_COUNT) {
+            val chip = chipRow.getChildAt(slot) as? TextView ?: continue
+            chip.text = store.label(slot)
+            chip.background = GradientDrawable().apply {
+                cornerRadius = dp(16).toFloat()
+                setColor(
+                    Color.parseColor(if (slot == currentSlot) "#D97757" else "#3A3938")
+                )
+            }
+        }
+    }
+
+    private fun scrollToChip(slot: Int) {
+        val chip = chipRow.getChildAt(slot) ?: return
+        chipScroll.post { chipScroll.smoothScrollTo((chip.left - dp(24)).coerceAtLeast(0), 0) }
+    }
+
+    private fun showMenu(anchor: View) {
+        PopupMenu(this, anchor).apply {
+            menu.add(0, MENU_RELOAD, 0, "Muat ulang")
+            menu.add(0, MENU_HOME, 1, "Beranda Claude")
+            menu.add(0, MENU_RENAME, 2, "Ganti nama akun ini")
+            menu.add(0, MENU_CLEAR, 3, "Hapus data akun ini")
+            menu.add(0, MENU_WIDGET, 4, "Tambah widget")
+            setOnMenuItemClickListener { item ->
+                when (item.itemId) {
+                    MENU_RELOAD -> webView?.reload()
+                    MENU_HOME -> webView?.loadUrl(START_URL)
+                    MENU_RENAME -> if (currentSlot >= 0) showRenameDialog(currentSlot)
+                    MENU_CLEAR -> if (currentSlot >= 0) confirmClear(currentSlot)
+                    MENU_WIDGET -> requestWidget()
+                }
+                true
+            }
+            show()
+        }
+    }
+
+    private fun showRenameDialog(slot: Int) {
+        val input = EditText(this).apply {
+            setText(store.label(slot))
+            setSelection(text.length)
+            setSingleLine()
+            filters = arrayOf(InputFilter.LengthFilter(AccountStore.MAX_LABEL))
+        }
+        val holder = FrameLayout(this).apply {
+            setPadding(dp(20), dp(8), dp(20), 0)
+            addView(input)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Nama untuk akun ${slot + 1}")
+            .setView(holder)
+            .setPositiveButton("Simpan") { _, _ ->
+                store.setLabel(slot, input.text.toString())
+                refreshChips()
+                Claude10Widget.refreshAll(this)
+            }
+            .setNegativeButton("Batal", null)
+            .show()
+    }
+
+    private fun confirmClear(slot: Int) {
+        AlertDialog.Builder(this)
+            .setTitle("Hapus data ${store.label(slot)}?")
+            .setMessage(
+                "Login, cookie, dan cache akun ini akan dihapus (logout). " +
+                    "Akun lain tidak terpengaruh."
+            )
+            .setPositiveButton("Hapus") { _, _ -> clearSlotData(slot) }
+            .setNegativeButton("Batal", null)
+            .show()
+    }
+
+    private fun requestWidget() {
+        val manager = AppWidgetManager.getInstance(this)
+        if (manager.isRequestPinAppWidgetSupported) {
+            manager.requestPinAppWidget(
+                ComponentName(this, Claude10Widget::class.java), null, null
+            )
+        } else {
+            Toast.makeText(
+                this,
+                "Tekan lama layar utama, pilih Widget, lalu cari Claude 10 Browser",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+    }
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
+    companion object {
+        const val ACTION_OPEN_SLOT = "id.dehos.claude10.OPEN_SLOT"
+        const val EXTRA_SLOT = "slot"
+        private const val START_URL = "https://claude.ai/"
+
+        private const val MENU_RELOAD = 1
+        private const val MENU_HOME = 2
+        private const val MENU_RENAME = 3
+        private const val MENU_CLEAR = 4
+        private const val MENU_WIDGET = 5
+    }
+}

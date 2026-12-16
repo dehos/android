@@ -1,1 +1,26 @@
-# android
+# Claude 10 Browser
+
+Aplikasi Android sederhana untuk membuka claude.ai dengan **10 akun terpisah**.
+Nama masih sementara.
+
+## Fitur
+
+- 10 profil WebView terpisah (`akun1` sampai `akun10`): cookie, login, cache, dan storage tidak tercampur.
+- Login Google di setiap profil. Sesi tetap tersimpan setelah aplikasi ditutup.
+- Pindah akun lewat deretan tombol di atas tanpa logout. Halaman terakhir tiap akun diingat.
+- Ketuk lama tombol akun untuk mengganti namanya.
+- Menu ⋮: muat ulang, beranda, ganti nama, hapus data akun ini (hanya akun aktif), tambah widget.
+- Widget layar utama berisi 10 tombol; ketuk satu tombol untuk langsung membuka akun itu.
+
+## Build
+
+Tanpa Android Studio: push ke `main`, lalu unduh APK dari tab **Actions** → **Build APK** → artifact `claude10-browser-debug`.
+
+Lokal: `./gradlew assembleDebug` (perlu Android SDK, JDK 17).
+APK ada di `app/build/outputs/apk/debug/`.
+
+## Catatan
+
+- Profil terpisah memakai Profile API di `androidx.webkit` dan butuh Android System WebView / Chrome versi baru. Jika belum didukung, aplikasi menampilkan pesan untuk memperbarui.
+- Google bisa memblokir login di WebView. Aplikasi menyamarkan user agent seperti Chrome, tetapi ini tidak dijamin selamanya. Jika diblokir, login lewat email di claude.ai tetap bisa dipakai.
+- Aplikasi ini tidak resmi dan tidak berafiliasi dengan Anthropic.
