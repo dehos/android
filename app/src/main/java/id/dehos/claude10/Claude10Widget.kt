@@ -1,5 +1,6 @@
 package id.dehos.claude10
 
+import android.app.AlarmManager
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
@@ -19,7 +20,15 @@ class Claude10Widget : AppWidgetProvider() {
         update(context, appWidgetManager, appWidgetIds)
     }
 
+    override fun onReceive(context: Context, intent: Intent) {
+        super.onReceive(context, intent)
+        if (intent.action == ACTION_REFRESH) refreshAll(context)
+    }
+
     companion object {
+        const val ACTION_REFRESH = "id.dehos.claude10.REFRESH_WIDGET"
+        private const val REFRESH_REQUEST_CODE = 100
+
         private val SLOT_VIEW_IDS = intArrayOf(
             R.id.slot1, R.id.slot2, R.id.slot3, R.id.slot4, R.id.slot5,
             R.id.slot6, R.id.slot7, R.id.slot8, R.id.slot9, R.id.slot10
@@ -36,11 +45,6 @@ class Claude10Widget : AppWidgetProvider() {
                         viewId,
                         if (limit == null) store.label(slot) else "${store.label(slot)}\n⏳$limit"
                     )
-                    views.setInt(
-                        viewId,
-                        "setBackgroundResource",
-                        if (limit == null) R.drawable.widget_cell else R.drawable.widget_cell_limit
-                    )
 
                     val intent = Intent(context, MainActivity::class.java).apply {
                         action = MainActivity.ACTION_OPEN_SLOT
@@ -56,6 +60,29 @@ class Claude10Widget : AppWidgetProvider() {
                     views.setOnClickPendingIntent(viewId, pending)
                 }
                 manager.updateAppWidget(widgetId, views)
+            }
+            scheduleNextExpiry(context)
+        }
+
+        /**
+         * Pasang satu pengingat ke jam limit terdekat supaya keterangan ⏳ di widget
+         * hilang sendiri saat waktunya tiba (bisa terlambat beberapa menit saat HP hemat daya).
+         */
+        fun scheduleNextExpiry(context: Context) {
+            val store = AccountStore(context)
+            val next = (0 until AccountStore.SLOT_COUNT).mapNotNull { store.limitUntil(it) }.minOrNull()
+            val alarms = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+            val intent = Intent(context, Claude10Widget::class.java).apply { action = ACTION_REFRESH }
+            val pending = PendingIntent.getBroadcast(
+                context,
+                REFRESH_REQUEST_CODE,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            if (next == null) {
+                alarms.cancel(pending)
+            } else {
+                alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next + 1000L, pending)
             }
         }
 

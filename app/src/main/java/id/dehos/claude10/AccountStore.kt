@@ -15,7 +15,7 @@ class AccountStore(context: Context) {
         .getSharedPreferences("claude10_accounts", Context.MODE_PRIVATE)
 
     fun label(slot: Int): String =
-        prefs.getString("label_$slot", null) ?: "Akun ${slot + 1}"
+        if (slot == TEST_SLOT) "Tes" else prefs.getString("label_$slot", null) ?: "Akun ${slot + 1}"
 
     fun setLabel(slot: Int, value: String) {
         val clean = value.trim().take(MAX_LABEL)
@@ -53,17 +53,36 @@ class AccountStore(context: Context) {
         return if (sameDay) time else "Besok $time"
     }
 
+    /** Sisa waktu limit dalam teks, mis. "2 jam 10 menit lagi"; null jika tidak limit. */
+    fun limitRemainingText(slot: Int): String? {
+        val t = limitUntil(slot) ?: return null
+        val minutes = ((t - System.currentTimeMillis()) / 60000L).toInt() + 1
+        val h = minutes / 60
+        val m = minutes % 60
+        return when {
+            h > 0 && m > 0 -> "$h jam $m menit lagi"
+            h > 0 -> "$h jam lagi"
+            else -> "$m menit lagi"
+        }
+    }
+
     var lastSlot: Int
-        get() = prefs.getInt("last_slot", 0).coerceIn(0, SLOT_COUNT - 1)
+        get() = prefs.getInt("last_slot", 0).coerceIn(0, TOTAL_SLOTS - 1)
         set(value) {
             prefs.edit().putInt("last_slot", value).apply()
         }
 
     companion object {
+        /** Jumlah akun Claude. */
         const val SLOT_COUNT = 10
+
+        /** Browser ke-11 khusus tes halaman (bukan akun Claude). */
+        const val TEST_SLOT = 10
+        const val TOTAL_SLOTS = 11
         const val MAX_LABEL = 12
 
-        /** Nama profil WebView: akun1 .. akun10 (hanya huruf dan angka). */
-        fun profileName(slot: Int): String = "akun${slot + 1}"
+        /** Nama profil WebView: akun1 .. akun10 dan tes (hanya huruf dan angka). */
+        fun profileName(slot: Int): String =
+            if (slot == TEST_SLOT) "tes" else "akun${slot + 1}"
     }
 }

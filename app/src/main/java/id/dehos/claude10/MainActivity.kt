@@ -9,13 +9,15 @@ import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.os.Message
-import android.text.InputFilter
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.inputmethod.EditorInfo
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.EditText
@@ -45,6 +47,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var chipScroll: HorizontalScrollView
     private lateinit var webContainer: FrameLayout
     private lateinit var progress: ProgressBar
+    private lateinit var bottomBar: View
+    private lateinit var urlBar: View
+    private lateinit var urlInput: EditText
 
     private var webView: WebView? = null
     private val popups = mutableListOf<WebView>()
@@ -68,6 +73,9 @@ class MainActivity : AppCompatActivity() {
         chipScroll = findViewById(R.id.chipScroll)
         webContainer = findViewById(R.id.webContainer)
         progress = findViewById(R.id.progress)
+        bottomBar = findViewById(R.id.bottomBar)
+        urlBar = findViewById(R.id.urlBar)
+        urlInput = findViewById(R.id.urlInput)
 
         val root = findViewById<View>(R.id.root)
         WindowCompat.getInsetsController(window, root).apply {
@@ -79,10 +87,25 @@ class MainActivity : AppCompatActivity() {
                 WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.ime()
             )
             v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            // Sembunyikan bar akun saat keyboard terbuka supaya tidak menghabiskan ruang.
+            bottomBar.visibility =
+                if (insets.isVisible(WindowInsetsCompat.Type.ime())) View.GONE else View.VISIBLE
             WindowInsetsCompat.CONSUMED
         }
 
         findViewById<View>(R.id.menuBtn).setOnClickListener { showMenu(it) }
+        findViewById<View>(R.id.urlReload).setOnClickListener { reloadCurrent() }
+        urlInput.setOnEditorActionListener { _, actionId, event ->
+            val enter = event != null &&
+                event.keyCode == KeyEvent.KEYCODE_ENTER &&
+                event.action == KeyEvent.ACTION_DOWN
+            if (actionId == EditorInfo.IME_ACTION_GO || enter) {
+                loadAddress(urlInput.text.toString())
+                true
+            } else {
+                false
+            }
+        }
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -166,7 +189,11 @@ class MainActivity : AppCompatActivity() {
         store.lastSlot = slot
         webView = wv
         attach(wv)
-        wv.loadUrl(store.url(slot) ?: START_URL)
+
+        val isTest = slot == AccountStore.TEST_SLOT
+        urlBar.visibility = if (isTest) View.VISIBLE else View.GONE
+        urlInput.setText(if (isTest) store.url(slot) ?: "" else "")
+        wv.loadUrl(store.url(slot) ?: if (isTest) "about:blank" else START_URL)
 
         refreshChips()
         scrollToChip(slot)
@@ -180,6 +207,14 @@ class MainActivity : AppCompatActivity() {
 
     private fun rememberUrl(view: WebView?, url: String?) {
         if (view == null || view !== webView || currentSlot < 0 || url == null) return
+        if (currentSlot == AccountStore.TEST_SLOT) {
+            // Browser tes: simpan alamat apa pun (http/https) dan tampilkan di kolom alamat.
+            if (url.startsWith("http")) {
+                store.setUrl(currentSlot, url)
+                if (!urlInput.hasFocus()) urlInput.setText(url)
+            }
+            return
+        }
         val host = Uri.parse(url).host ?: return
         if (host == "claude.ai" || host.endsWith(".claude.ai")) {
             store.setUrl(currentSlot, url)
@@ -192,9 +227,9 @@ class MainActivity : AppCompatActivity() {
         profile.geolocationPermissions.clearAll()
         webView?.clearCache(true)
         webView?.clearHistory()
-        store.setUrl(slot, null)
+        if (slot != AccountStore.TEST_SLOT) store.setUrl(slot, null)
         profile.cookieManager.removeAllCookies {
-            webView?.loadUrl(START_URL)
+            if (slot == AccountStore.TEST_SLOT) webView?.reload() else webView?.loadUrl(START_URL)
         }
         Toast.makeText(this, "Data ${store.label(slot)} dihapus", Toast.LENGTH_SHORT).show()
     }
@@ -215,6 +250,8 @@ class MainActivity : AppCompatActivity() {
         s.javaScriptCanOpenWindowsAutomatically = true
         s.setSupportMultipleWindows(true)
         s.allowFileAccess = false
+        // Browser tes selalu mengambil halaman terbaru, tidak memakai cache.
+        if (slot == AccountStore.TEST_SLOT) s.cacheMode = WebSettings.LOAD_NO_CACHE
         s.userAgentString = browserUserAgent(s.userAgentString)
 
         val cookies = profile.cookieManager
@@ -340,7 +377,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun buildChips() {
         chipRow.removeAllViews()
-        for (slot in 0 until AccountStore.SLOT_COUNT) {
+        for (slot in 0 until AccountStore.TOTAL_SLOTS) {
             val chip = TextView(this).apply {
                 setTextColor(Color.WHITE)
                 textSize = 13f
@@ -349,7 +386,7 @@ class MainActivity : AppCompatActivity() {
                 setPadding(dp(14), dp(8), dp(14), dp(8))
                 setOnClickListener { openSlot(slot) }
                 setOnLongClickListener {
-                    showRenameDialog(slot)
+                    if (slot != AccountStore.TEST_SLOT) showRenameDialog(slot)
                     true
                 }
             }
@@ -363,17 +400,19 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun refreshChips() {
-        for (slot in 0 until AccountStore.SLOT_COUNT) {
+        for (slot in 0 until AccountStore.TOTAL_SLOTS) {
             val chip = chipRow.getChildAt(slot) as? TextView ?: continue
+            // Limit hanya ditandai dengan keterangan waktu, warna tombol tidak dibedakan.
             val limit = store.limitText(slot)
             chip.text = if (limit == null) store.label(slot) else "${store.label(slot)} ⏳$limit"
+            val isTest = slot == AccountStore.TEST_SLOT
             chip.background = GradientDrawable().apply {
                 cornerRadius = dp(16).toFloat()
                 setColor(
                     Color.parseColor(
                         when {
-                            slot == currentSlot -> "#D97757"
-                            limit != null -> "#7A3B3B"
+                            slot == currentSlot -> if (isTest) "#4C8DF6" else "#D97757"
+                            isTest -> "#2F4F7F"
                             else -> "#3A3938"
                         }
                     )
@@ -388,22 +427,46 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showMenu(anchor: View) {
+        val isTest = currentSlot == AccountStore.TEST_SLOT
+        val isAccount = currentSlot in 0 until AccountStore.SLOT_COUNT
+        val limited = isAccount && store.limitUntil(currentSlot) != null
         PopupMenu(this, anchor).apply {
-            menu.add(0, MENU_RELOAD, 0, "Muat ulang")
-            menu.add(0, MENU_HOME, 1, "Beranda Claude")
-            menu.add(0, MENU_MANAGE, 2, "Kelola akun (nama & limit)")
-            menu.add(0, MENU_RENAME, 3, "Ganti nama akun ini")
-            menu.add(0, MENU_CLEAR, 4, "Hapus data akun ini")
-            menu.add(0, MENU_WIDGET, 5, "Tambah widget")
+            var order = 0
+            menu.add(0, MENU_RELOAD, order++, if (isTest) "Muat ulang (tanpa cache)" else "Muat ulang")
+            if (!isTest) menu.add(0, MENU_HOME, order++, "Beranda Claude")
+            if (isAccount) {
+                // Pilihan limit langsung mengarah ke akun yang sedang dibuka.
+                menu.add(
+                    0, MENU_LIMIT, order++,
+                    if (limited) "Ubah jam limit akun ini" else "Tandai limit akun ini"
+                )
+                if (limited) menu.add(0, MENU_LIMIT_CLEAR, order++, "Hapus limit akun ini")
+                menu.add(0, MENU_RENAME, order++, "Ganti nama akun ini")
+            }
+            menu.add(0, MENU_MANAGE, order++, "Kelola akun")
+            if (currentSlot >= 0) {
+                menu.add(
+                    0, MENU_CLEAR, order++,
+                    if (isTest) "Hapus data browser tes" else "Hapus data akun ini"
+                )
+            }
+            menu.add(0, MENU_WIDGET, order++, "Tambah widget")
             setOnMenuItemClickListener { item ->
+                val slot = currentSlot
                 when (item.itemId) {
-                    MENU_RELOAD -> webView?.reload()
+                    MENU_RELOAD -> reloadCurrent()
                     MENU_HOME -> webView?.loadUrl(START_URL)
+                    MENU_LIMIT -> if (isAccount) {
+                        AccountDialogs.pickLimit(this@MainActivity, store, slot) { refreshChips() }
+                    }
+                    MENU_LIMIT_CLEAR -> if (isAccount) {
+                        AccountDialogs.clearLimit(this@MainActivity, store, slot) { refreshChips() }
+                    }
                     MENU_MANAGE -> startActivity(
                         Intent(this@MainActivity, ManagementActivity::class.java)
                     )
-                    MENU_RENAME -> if (currentSlot >= 0) showRenameDialog(currentSlot)
-                    MENU_CLEAR -> if (currentSlot >= 0) confirmClear(currentSlot)
+                    MENU_RENAME -> if (isAccount) showRenameDialog(slot)
+                    MENU_CLEAR -> if (slot >= 0) confirmClear(slot)
                     MENU_WIDGET -> requestWidget()
                 }
                 true
@@ -413,26 +476,28 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showRenameDialog(slot: Int) {
-        val input = EditText(this).apply {
-            setText(store.label(slot))
-            setSelection(text.length)
-            setSingleLine()
-            filters = arrayOf(InputFilter.LengthFilter(AccountStore.MAX_LABEL))
+        AccountDialogs.rename(this, store, slot) { refreshChips() }
+    }
+
+    private fun reloadCurrent() {
+        val wv = webView ?: return
+        if (currentSlot == AccountStore.TEST_SLOT) wv.clearCache(true)
+        wv.reload()
+    }
+
+    /** Alamat tanpa skema dilengkapi: localhost/IP jadi http, selainnya https. */
+    private fun loadAddress(raw: String) {
+        val text = raw.trim()
+        if (text.isEmpty()) return
+        val url = when {
+            text.startsWith("http://") || text.startsWith("https://") -> text
+            Regex("^(localhost|\\d{1,3}(\\.\\d{1,3}){3})(:\\d+)?(/.*)?$").matches(text) ->
+                "http://$text"
+            else -> "https://$text"
         }
-        val holder = FrameLayout(this).apply {
-            setPadding(dp(20), dp(8), dp(20), 0)
-            addView(input)
-        }
-        AlertDialog.Builder(this)
-            .setTitle("Nama untuk akun ${slot + 1}")
-            .setView(holder)
-            .setPositiveButton("Simpan") { _, _ ->
-                store.setLabel(slot, input.text.toString())
-                refreshChips()
-                Claude10Widget.refreshAll(this)
-            }
-            .setNegativeButton("Batal", null)
-            .show()
+        webView?.loadUrl(url)
+        urlInput.clearFocus()
+        WindowCompat.getInsetsController(window, urlInput).hide(WindowInsetsCompat.Type.ime())
     }
 
     private fun confirmClear(slot: Int) {
@@ -475,5 +540,7 @@ class MainActivity : AppCompatActivity() {
         private const val MENU_CLEAR = 4
         private const val MENU_WIDGET = 5
         private const val MENU_MANAGE = 6
+        private const val MENU_LIMIT = 7
+        private const val MENU_LIMIT_CLEAR = 8
     }
 }

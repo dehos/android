@@ -7,9 +7,12 @@ Nama masih sementara.
 
 - 10 profil WebView terpisah (`akun1` sampai `akun10`): cookie, login, cache, dan storage tidak tercampur.
 - Login Google di setiap profil. Sesi tetap tersimpan setelah aplikasi ditutup.
-- Pindah akun lewat deretan tombol di atas tanpa logout. Halaman terakhir tiap akun diingat.
+- Pindah akun lewat deretan tombol di bawah tanpa logout. Halaman terakhir tiap akun diingat.
 - Ketuk lama tombol akun untuk mengganti namanya.
-- Menu ⋮ → **Kelola akun**: lihat 10 akun sekaligus, ganti nama, dan tandai akun yang sedang limit beserta jam bisa dipakai lagi (jam yang sudah lewat hari ini dianggap besok). Akun limit tampil merah dengan ⏳jam di tombol akun dan di widget; tanda hilang otomatis setelah jamnya lewat.
+- Bar akun ada di bawah layar dan otomatis tersembunyi saat keyboard terbuka.
+- Menu ⋮ untuk akun yang sedang aktif: **Tandai / Ubah jam / Hapus limit akun ini** langsung mengarah ke akun tersebut.
+- Menu ⋮ → **Kelola akun**: kartu 10 akun dengan ketuk-untuk-buka, ganti nama, dan penanda limit beserta sisa waktunya. Limit hanya catatan di aplikasi, ditandai dengan keterangan ⏳jam (tanpa warna berbeda) di tombol akun dan widget, dan hilang otomatis setelah jamnya lewat. Widget diperbarui sendiri saat jam limit tiba (bisa terlambat beberapa menit saat HP hemat daya).
+- Browser ke-11 **Tes** (profil `tes`, terpisah dari akun Claude): ada kolom alamat, selalu tanpa cache, tombol ↻ menghapus cache lalu memuat ulang, dan boleh membuka alamat `http://` (mis. server lokal). Tidak ikut widget.
 - Menu ⋮: muat ulang, beranda, ganti nama, hapus data akun ini (hanya akun aktif), tambah widget.
 - Widget layar utama berisi 10 tombol; ketuk satu tombol untuk langsung membuka akun itu.
 

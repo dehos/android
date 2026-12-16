@@ -6,12 +6,73 @@
     android:background="@color/bar_bg"
     android:orientation="vertical">
 
+    <!-- Kolom alamat: hanya tampil di browser Tes -->
     <LinearLayout
+        android:id="@+id/urlBar"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:background="@color/bar_bg"
         android:gravity="center_vertical"
-        android:orientation="horizontal">
+        android:orientation="horizontal"
+        android:paddingStart="8dp"
+        android:paddingTop="6dp"
+        android:paddingEnd="4dp"
+        android:paddingBottom="6dp"
+        android:visibility="gone">
+
+        <EditText
+            android:id="@+id/urlInput"
+            android:layout_width="0dp"
+            android:layout_height="40dp"
+            android:layout_weight="1"
+            android:background="@drawable/input_bg"
+            android:hint="Alamat halaman, mis. https://..."
+            android:imeOptions="actionGo"
+            android:importantForAutofill="no"
+            android:inputType="textUri"
+            android:paddingStart="14dp"
+            android:paddingEnd="14dp"
+            android:singleLine="true"
+            android:textColor="#FFFFFF"
+            android:textColorHint="#8A8784"
+            android:textSize="14sp" />
+
+        <TextView
+            android:id="@+id/urlReload"
+            android:layout_width="44dp"
+            android:layout_height="40dp"
+            android:contentDescription="Muat ulang tanpa cache"
+            android:gravity="center"
+            android:text="↻"
+            android:textColor="#FFFFFF"
+            android:textSize="22sp" />
+    </LinearLayout>
+
+    <FrameLayout
+        android:id="@+id/webContainer"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:background="#FFFFFF">
+
+        <ProgressBar
+            android:id="@+id/progress"
+            style="?android:attr/progressBarStyleHorizontal"
+            android:layout_width="match_parent"
+            android:layout_height="3dp"
+            android:max="100"
+            android:visibility="gone" />
+    </FrameLayout>
+
+    <!-- Bar akun di bawah -->
+    <LinearLayout
+        android:id="@+id/bottomBar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@color/bar_bg"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingBottom="2dp">
 
         <HorizontalScrollView
             android:id="@+id/chipScroll"
@@ -33,26 +94,11 @@
             android:id="@+id/menuBtn"
             android:layout_width="48dp"
             android:layout_height="48dp"
+            android:contentDescription="Menu"
             android:gravity="center"
             android:text="⋮"
             android:textColor="#FFFFFF"
             android:textSize="22sp" />
     </LinearLayout>
-
-    <FrameLayout
-        android:id="@+id/webContainer"
-        android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_weight="1"
-        android:background="#FFFFFF">
-
-        <ProgressBar
-            android:id="@+id/progress"
-            style="?android:attr/progressBarStyleHorizontal"
-            android:layout_width="match_parent"
-            android:layout_height="3dp"
-            android:max="100"
-            android:visibility="gone" />
-    </FrameLayout>
 
 </LinearLayout>
