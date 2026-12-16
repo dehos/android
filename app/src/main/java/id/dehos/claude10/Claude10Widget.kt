@@ -31,7 +31,16 @@ class Claude10Widget : AppWidgetProvider() {
                 val views = RemoteViews(context.packageName, R.layout.widget_claude10)
                 for (slot in 0 until AccountStore.SLOT_COUNT) {
                     val viewId = SLOT_VIEW_IDS[slot]
-                    views.setTextViewText(viewId, store.label(slot))
+                    val limit = store.limitText(slot)
+                    views.setTextViewText(
+                        viewId,
+                        if (limit == null) store.label(slot) else "${store.label(slot)}\n⏳$limit"
+                    )
+                    views.setInt(
+                        viewId,
+                        "setBackgroundResource",
+                        if (limit == null) R.drawable.widget_cell else R.drawable.widget_cell_limit
+                    )
 
                     val intent = Intent(context, MainActivity::class.java).apply {
                         action = MainActivity.ACTION_OPEN_SLOT

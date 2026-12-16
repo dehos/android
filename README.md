@@ -9,6 +9,7 @@ Nama masih sementara.
 - Login Google di setiap profil. Sesi tetap tersimpan setelah aplikasi ditutup.
 - Pindah akun lewat deretan tombol di atas tanpa logout. Halaman terakhir tiap akun diingat.
 - Ketuk lama tombol akun untuk mengganti namanya.
+- Menu ⋮ → **Kelola akun**: lihat 10 akun sekaligus, ganti nama, dan tandai akun yang sedang limit beserta jam bisa dipakai lagi (jam yang sudah lewat hari ini dianggap besok). Akun limit tampil merah dengan ⏳jam di tombol akun dan di widget; tanda hilang otomatis setelah jamnya lewat.
 - Menu ⋮: muat ulang, beranda, ganti nama, hapus data akun ini (hanya akun aktif), tambah widget.
 - Widget layar utama berisi 10 tombol; ketuk satu tombol untuk langsung membuka akun itu.
 

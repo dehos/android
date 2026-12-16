@@ -1,6 +1,9 @@
 package id.dehos.claude10
 
 import android.content.Context
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /**
  * Menyimpan data ringan per akun (nama tampilan dan halaman terakhir).
@@ -27,6 +30,27 @@ class AccountStore(context: Context) {
         prefs.edit().apply {
             if (value == null) remove("url_$slot") else putString("url_$slot", value)
         }.apply()
+    }
+
+    /** Waktu (epoch ms) akun boleh dipakai lagi; null jika tidak sedang limit atau sudah lewat. */
+    fun limitUntil(slot: Int): Long? {
+        val t = prefs.getLong("limit_$slot", 0L)
+        return if (t > System.currentTimeMillis()) t else null
+    }
+
+    fun setLimitUntil(slot: Int, value: Long?) {
+        prefs.edit().apply {
+            if (value == null) remove("limit_$slot") else putLong("limit_$slot", value)
+        }.apply()
+    }
+
+    /** Teks seperti "14:30" atau "Besok 02:15"; null jika tidak sedang limit. */
+    fun limitText(slot: Int): String? {
+        val t = limitUntil(slot) ?: return null
+        val time = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(t))
+        val dayFormat = SimpleDateFormat("yyyyMMdd", Locale.US)
+        val sameDay = dayFormat.format(Date(t)) == dayFormat.format(Date())
+        return if (sameDay) time else "Besok $time"
     }
 
     var lastSlot: Int

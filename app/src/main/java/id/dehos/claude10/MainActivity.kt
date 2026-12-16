@@ -125,6 +125,8 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         webView?.onResume()
+        refreshChips()
+        Claude10Widget.refreshAll(this)
     }
 
     override fun onDestroy() {
@@ -346,11 +348,18 @@ class MainActivity : AppCompatActivity() {
     private fun refreshChips() {
         for (slot in 0 until AccountStore.SLOT_COUNT) {
             val chip = chipRow.getChildAt(slot) as? TextView ?: continue
-            chip.text = store.label(slot)
+            val limit = store.limitText(slot)
+            chip.text = if (limit == null) store.label(slot) else "${store.label(slot)} ⏳$limit"
             chip.background = GradientDrawable().apply {
                 cornerRadius = dp(16).toFloat()
                 setColor(
-                    Color.parseColor(if (slot == currentSlot) "#D97757" else "#3A3938")
+                    Color.parseColor(
+                        when {
+                            slot == currentSlot -> "#D97757"
+                            limit != null -> "#7A3B3B"
+                            else -> "#3A3938"
+                        }
+                    )
                 )
             }
         }
@@ -365,13 +374,17 @@ class MainActivity : AppCompatActivity() {
         PopupMenu(this, anchor).apply {
             menu.add(0, MENU_RELOAD, 0, "Muat ulang")
             menu.add(0, MENU_HOME, 1, "Beranda Claude")
-            menu.add(0, MENU_RENAME, 2, "Ganti nama akun ini")
-            menu.add(0, MENU_CLEAR, 3, "Hapus data akun ini")
-            menu.add(0, MENU_WIDGET, 4, "Tambah widget")
+            menu.add(0, MENU_MANAGE, 2, "Kelola akun (nama & limit)")
+            menu.add(0, MENU_RENAME, 3, "Ganti nama akun ini")
+            menu.add(0, MENU_CLEAR, 4, "Hapus data akun ini")
+            menu.add(0, MENU_WIDGET, 5, "Tambah widget")
             setOnMenuItemClickListener { item ->
                 when (item.itemId) {
                     MENU_RELOAD -> webView?.reload()
                     MENU_HOME -> webView?.loadUrl(START_URL)
+                    MENU_MANAGE -> startActivity(
+                        Intent(this@MainActivity, ManagementActivity::class.java)
+                    )
                     MENU_RENAME -> if (currentSlot >= 0) showRenameDialog(currentSlot)
                     MENU_CLEAR -> if (currentSlot >= 0) confirmClear(currentSlot)
                     MENU_WIDGET -> requestWidget()
@@ -444,5 +457,6 @@ class MainActivity : AppCompatActivity() {
         private const val MENU_RENAME = 3
         private const val MENU_CLEAR = 4
         private const val MENU_WIDGET = 5
+        private const val MENU_MANAGE = 6
     }
 }
