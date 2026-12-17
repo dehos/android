@@ -7,7 +7,12 @@ import android.content.Intent
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.webkit.URLUtil
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.webkit.WebSettingsCompat
+import org.json.JSONObject
 import android.os.Message
 import android.view.Gravity
 import android.view.KeyEvent
@@ -55,6 +60,8 @@ class MainActivity : AppCompatActivity() {
     private val popups = mutableListOf<WebView>()
     private var currentSlot = -1
     private var profilesSupported = false
+    private var customView: View? = null
+    private var customViewCallback: WebChromeClient.CustomViewCallback? = null
 
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
     private val fileChooser =
@@ -112,6 +119,7 @@ class MainActivity : AppCompatActivity() {
                 val topPopup = popups.lastOrNull()
                 val main = webView
                 when {
+                    customView != null -> exitFullscreen()
                     topPopup != null -> closePopup(topPopup)
                     main != null && main.canGoBack() -> main.goBack()
                     else -> finish()
@@ -252,11 +260,26 @@ class MainActivity : AppCompatActivity() {
         s.allowFileAccess = false
         // Browser tes selalu mengambil halaman terbaru, tidak memakai cache.
         if (slot == AccountStore.TEST_SLOT) s.cacheMode = WebSettings.LOAD_NO_CACHE
+        // Samakan dengan Chrome: hormati meta viewport dan jangan gelapkan halaman paksa.
+        s.useWideViewPort = true
+        disableForcedDarkening(s)
         s.userAgentString = browserUserAgent(s.userAgentString)
 
         val cookies = profile.cookieManager
         cookies.setAcceptCookie(true)
         cookies.setAcceptThirdPartyCookies(wv, true)
+
+        if (slot == AccountStore.TEST_SLOT) {
+            wv.addJavascriptInterface(
+                DownloadBridge(this) { msg ->
+                    Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+                },
+                "Android10"
+            )
+        }
+        wv.setDownloadListener { url, _, contentDisposition, mimetype, _ ->
+            handleDownload(wv, slot, url, contentDisposition, mimetype)
+        }
 
         wv.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(
@@ -300,6 +323,16 @@ class MainActivity : AppCompatActivity() {
                 transport.webView = popup
                 resultMsg.sendToTarget()
                 return true
+            }
+
+            // Layar penuh (mis. mode presentasi) lewat Fullscreen API.
+            override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
+                if (view == null || callback == null) return
+                enterFullscreen(view, callback)
+            }
+
+            override fun onHideCustomView() {
+                exitFullscreen()
             }
 
             override fun onCloseWindow(window: WebView?) {
@@ -350,6 +383,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun destroyWebViews() {
+        exitFullscreen()
         for (popup in popups.toList()) closePopup(popup)
         webView?.let {
             webContainer.removeView(it)
@@ -358,6 +392,92 @@ class MainActivity : AppCompatActivity() {
         }
         webView = null
         progress.visibility = View.GONE
+    }
+
+    @Suppress("DEPRECATION")
+    private fun disableForcedDarkening(s: WebSettings) {
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
+            WebSettingsCompat.setAlgorithmicDarkeningAllowed(s, false)
+        }
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.FORCE_DARK)) {
+            WebSettingsCompat.setForceDark(s, WebSettingsCompat.FORCE_DARK_OFF)
+        }
+    }
+
+    private fun enterFullscreen(view: View, callback: WebChromeClient.CustomViewCallback) {
+        if (customView != null) {
+            callback.onCustomViewHidden()
+            return
+        }
+        customView = view
+        customViewCallback = callback
+        view.setBackgroundColor(Color.BLACK)
+        (window.decorView as ViewGroup).addView(
+            view,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        )
+        WindowCompat.getInsetsController(window, view).apply {
+            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            hide(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+
+    private fun exitFullscreen() {
+        val view = customView ?: return
+        val callback = customViewCallback
+        customView = null
+        customViewCallback = null
+        (view.parent as? ViewGroup)?.removeView(view)
+        WindowCompat.getInsetsController(window, window.decorView)
+            .show(WindowInsetsCompat.Type.systemBars())
+        callback?.onCustomViewHidden()
+    }
+
+    /** Unduhan: blob (export PPTX) hanya di browser Tes; alamat biasa dibuka di browser bawaan. */
+    private fun handleDownload(
+        wv: WebView,
+        slot: Int,
+        url: String,
+        contentDisposition: String?,
+        mimetype: String?
+    ) {
+        if (url.startsWith("blob:")) {
+            if (slot != AccountStore.TEST_SLOT) {
+                Toast.makeText(this, "Unduhan ini hanya didukung di browser Tes", Toast.LENGTH_LONG)
+                    .show()
+                return
+            }
+            val mime = mimetype ?: "application/octet-stream"
+            var name = URLUtil.guessFileName(url, contentDisposition, mime)
+            if (name.endsWith(".bin") && mime.contains("presentationml")) name = "slide.pptx"
+            val js = "(function(){var x=new XMLHttpRequest();x.open('GET'," +
+                JSONObject.quote(url) + ",true);x.responseType='blob';" +
+                "x.onload=function(){var r=new FileReader();" +
+                "r.onloadend=function(){Android10.save(" + JSONObject.quote(name) + "," +
+                JSONObject.quote(mime) + ",r.result);};r.readAsDataURL(x.response);};" +
+                "x.send();})();"
+            wv.evaluateJavascript(js, null)
+            Toast.makeText(this, "Menyiapkan $name…", Toast.LENGTH_SHORT).show()
+        } else if (url.startsWith("http")) {
+            runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+        }
+    }
+
+    private fun showWebViewInfo() {
+        val pkg = WebViewCompat.getCurrentWebViewPackage(this)
+        val profile = if (currentSlot >= 0) AccountStore.profileName(currentSlot) else "-"
+        val text = "WebView: ${pkg?.packageName} ${pkg?.versionName}\n" +
+            "Android: ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})\n" +
+            "Profil: $profile\n\n" +
+            "User agent:\n${webView?.settings?.userAgentString}"
+        AlertDialog.Builder(this)
+            .setTitle("Info WebView")
+            .setMessage(text)
+            .setPositiveButton("Tutup", null)
+            .show()
     }
 
     private fun showUnsupportedMessage() {
@@ -451,6 +571,7 @@ class MainActivity : AppCompatActivity() {
                 )
             }
             menu.add(0, MENU_WIDGET, order++, "Tambah widget")
+            menu.add(0, MENU_INFO, order++, "Info WebView")
             setOnMenuItemClickListener { item ->
                 val slot = currentSlot
                 when (item.itemId) {
@@ -468,6 +589,7 @@ class MainActivity : AppCompatActivity() {
                     MENU_RENAME -> if (isAccount) showRenameDialog(slot)
                     MENU_CLEAR -> if (slot >= 0) confirmClear(slot)
                     MENU_WIDGET -> requestWidget()
+                    MENU_INFO -> showWebViewInfo()
                 }
                 true
             }
@@ -542,5 +664,6 @@ class MainActivity : AppCompatActivity() {
         private const val MENU_MANAGE = 6
         private const val MENU_LIMIT = 7
         private const val MENU_LIMIT_CLEAR = 8
+        private const val MENU_INFO = 9
     }
 }

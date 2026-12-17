@@ -12,7 +12,7 @@ Nama masih sementara.
 - Bar akun ada di bawah layar dan otomatis tersembunyi saat keyboard terbuka.
 - Menu ⋮ untuk akun yang sedang aktif: **Tandai / Ubah jam / Hapus limit akun ini** langsung mengarah ke akun tersebut.
 - Menu ⋮ → **Kelola akun**: kartu 10 akun dengan ketuk-untuk-buka, ganti nama, dan penanda limit beserta sisa waktunya. Limit hanya catatan di aplikasi, ditandai dengan keterangan ⏳jam (tanpa warna berbeda) di tombol akun dan widget, dan hilang otomatis setelah jamnya lewat. Widget diperbarui sendiri saat jam limit tiba (bisa terlambat beberapa menit saat HP hemat daya).
-- Browser ke-11 **Tes** (profil `tes`, terpisah dari akun Claude): ada kolom alamat, selalu tanpa cache, tombol ↻ menghapus cache lalu memuat ulang, dan boleh membuka alamat `http://` (mis. server lokal). Tidak ikut widget.
+- Browser ke-11 **Tes** (profil `tes`, terpisah dari akun Claude): ada kolom alamat, selalu tanpa cache, tombol ↻ menghapus cache lalu memuat ulang, dan boleh membuka alamat `http://` (mis. server lokal). Tidak ikut widget. Mendukung layar penuh (mode presentasi) dan unduhan file `blob:` seperti export PPTX (disimpan ke folder Download). Menu ⋮ → **Info WebView** menampilkan versi WebView dan user agent untuk membantu mencari beda tampilan dengan Chrome.
 - Menu ⋮: muat ulang, beranda, ganti nama, hapus data akun ini (hanya akun aktif), tambah widget.
 - Widget layar utama berisi 10 tombol; ketuk satu tombol untuk langsung membuka akun itu.
 
