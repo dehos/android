@@ -9,6 +9,10 @@ import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.util.Base64
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
 import android.webkit.URLUtil
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.webkit.WebSettingsCompat
@@ -269,14 +273,7 @@ class MainActivity : AppCompatActivity() {
         cookies.setAcceptCookie(true)
         cookies.setAcceptThirdPartyCookies(wv, true)
 
-        if (slot == AccountStore.TEST_SLOT) {
-            wv.addJavascriptInterface(
-                DownloadBridge(this) { msg ->
-                    Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
-                },
-                "Android10"
-            )
-        }
+        installDownloadSupport(wv, slot)
         wv.setDownloadListener { url, _, contentDisposition, mimetype, _ ->
             handleDownload(wv, slot, url, contentDisposition, mimetype)
         }
@@ -436,7 +433,51 @@ class MainActivity : AppCompatActivity() {
         callback?.onCustomViewHidden()
     }
 
-    /** Unduhan: blob (export PPTX) hanya di browser Tes; alamat biasa dibuka di browser bawaan. */
+    /**
+     * Pasang penangkap unduhan blob:/data: (artefak, export file). Jembatan ke aplikasi hanya
+     * boleh dipanggil dari situs Claude; browser Tes boleh dari semua situs.
+     */
+    private fun installDownloadSupport(wv: WebView, slot: Int) {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) return
+        val rules = if (slot == AccountStore.TEST_SLOT) {
+            setOf("*")
+        } else {
+            setOf("https://claude.ai", "https://*.claude.ai", "https://*.claudeusercontent.com")
+        }
+        runCatching {
+            WebViewCompat.addWebMessageListener(
+                wv, DownloadScript.BRIDGE_NAME, rules,
+                WebViewCompat.WebMessageListener { _, message, _, _, _ ->
+                    saveFromPage(message.data)
+                }
+            )
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+                WebViewCompat.addDocumentStartJavaScript(wv, DownloadScript.JS, rules)
+            }
+        }
+    }
+
+    /** Pesan dari halaman berisi nama, tipe, dan isi file (data URL base64). */
+    private fun saveFromPage(raw: String?) {
+        if (raw == null) return
+        Thread {
+            try {
+                val obj = JSONObject(raw)
+                val mime = obj.optString("mime").ifEmpty { "application/octet-stream" }
+                val name = FileSaver.cleanName(obj.optString("name"), mime)
+                val dataUrl = obj.getString("data")
+                val comma = dataUrl.indexOf(',')
+                require(comma >= 0) { "data tidak valid" }
+                val bytes = Base64.decode(dataUrl.substring(comma + 1), Base64.DEFAULT)
+                val where = FileSaver.save(this, name, mime) { it.write(bytes) }
+                runOnUiThread { toastLong("Tersimpan: $where") }
+            } catch (e: Exception) {
+                runOnUiThread { toastLong("Gagal menyimpan file: ${e.message}") }
+            }
+        }.start()
+    }
+
+    /** Unduhan dari WebView: blob:/data: lewat halaman, http(s) langsung dengan cookie akun. */
     private fun handleDownload(
         wv: WebView,
         slot: Int,
@@ -444,27 +485,45 @@ class MainActivity : AppCompatActivity() {
         contentDisposition: String?,
         mimetype: String?
     ) {
-        if (url.startsWith("blob:")) {
-            if (slot != AccountStore.TEST_SLOT) {
-                Toast.makeText(this, "Unduhan ini hanya didukung di browser Tes", Toast.LENGTH_LONG)
-                    .show()
-                return
+        val mime = mimetype?.takeIf { it.isNotBlank() } ?: "application/octet-stream"
+        val name = FileSaver.cleanName(URLUtil.guessFileName(url, contentDisposition, mime), mime)
+        when {
+            url.startsWith("blob:") || url.startsWith("data:") -> {
+                val js = DownloadScript.JS + ";window.__c10save(" +
+                    JSONObject.quote(url) + "," + JSONObject.quote(name) + ");"
+                wv.evaluateJavascript(js, null)
+                Toast.makeText(this, "Menyiapkan $name…", Toast.LENGTH_SHORT).show()
             }
-            val mime = mimetype ?: "application/octet-stream"
-            var name = URLUtil.guessFileName(url, contentDisposition, mime)
-            if (name.endsWith(".bin") && mime.contains("presentationml")) name = "slide.pptx"
-            val js = "(function(){var x=new XMLHttpRequest();x.open('GET'," +
-                JSONObject.quote(url) + ",true);x.responseType='blob';" +
-                "x.onload=function(){var r=new FileReader();" +
-                "r.onloadend=function(){Android10.save(" + JSONObject.quote(name) + "," +
-                JSONObject.quote(mime) + ",r.result);};r.readAsDataURL(x.response);};" +
-                "x.send();})();"
-            wv.evaluateJavascript(js, null)
-            Toast.makeText(this, "Menyiapkan $name…", Toast.LENGTH_SHORT).show()
-        } else if (url.startsWith("http")) {
-            runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+            url.startsWith("http://") || url.startsWith("https://") -> {
+                val cookie = profileOf(slot).cookieManager.getCookie(url)
+                val agent = wv.settings.userAgentString
+                Toast.makeText(this, "Mengunduh $name…", Toast.LENGTH_SHORT).show()
+                downloadHttp(url, name, mime, cookie, agent)
+            }
         }
     }
+
+    private fun downloadHttp(url: String, name: String, mime: String, cookie: String?, agent: String) {
+        Thread {
+            try {
+                val conn = URL(url).openConnection() as HttpURLConnection
+                conn.connectTimeout = 15_000
+                conn.readTimeout = 60_000
+                conn.setRequestProperty("User-Agent", agent)
+                if (!cookie.isNullOrEmpty()) conn.setRequestProperty("Cookie", cookie)
+                if (conn.responseCode !in 200..299) throw IOException("HTTP ${conn.responseCode}")
+                val type = conn.contentType?.takeIf { it.isNotBlank() } ?: mime
+                val where = conn.inputStream.use { input ->
+                    FileSaver.save(this, name, type) { out -> input.copyTo(out) }
+                }
+                runOnUiThread { toastLong("Tersimpan: $where") }
+            } catch (e: Exception) {
+                runOnUiThread { toastLong("Gagal mengunduh: ${e.message}") }
+            }
+        }.start()
+    }
+
+    private fun toastLong(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
 
     private fun showWebViewInfo() {
         val pkg = WebViewCompat.getCurrentWebViewPackage(this)
