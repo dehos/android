@@ -7,6 +7,7 @@ import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.widget.RemoteViews
 
 /** Widget 10 tombol: ketuk satu tombol untuk langsung membuka akun tersebut. */
@@ -22,7 +23,11 @@ class Claude10Widget : AppWidgetProvider() {
 
     override fun onReceive(context: Context, intent: Intent) {
         super.onReceive(context, intent)
-        if (intent.action == ACTION_REFRESH) refreshAll(context)
+        when (intent.action) {
+            ACTION_REFRESH -> refreshAll(context)
+            // Alarm hilang saat HP dimatikan; pasang ulang setelah menyala.
+            Intent.ACTION_BOOT_COMPLETED -> refreshAll(context)
+        }
     }
 
     companion object {
@@ -82,15 +87,29 @@ class Claude10Widget : AppWidgetProvider() {
             if (next == null) {
                 alarms.cancel(pending)
             } else {
-                alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next + 1000L, pending)
+                val exactAllowed =
+                    Build.VERSION.SDK_INT < Build.VERSION_CODES.S || alarms.canScheduleExactAlarms()
+                if (exactAllowed) {
+                    alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next + 1000L, pending)
+                } else {
+                    alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next + 1000L, pending)
+                }
             }
         }
 
-        /** Dipanggil setelah nama akun berubah supaya widget ikut diperbarui. */
-        fun refreshAll(context: Context) {
+        /**
+         * Dipanggil setelah nama atau limit berubah, dan saat alarm limit berbunyi.
+         * Akun yang limitnya baru selesai diberi notifikasi (jika [notify]), widget diperbarui,
+         * lalu alarm berikutnya dipasang, juga bila tidak ada widget di layar utama.
+         */
+        fun refreshAll(context: Context, notify: Boolean = true) {
+            val store = AccountStore(context)
+            val expired = store.popExpiredLimits()
+            if (notify) expired.forEach { LimitNotifier.notifyReady(context, store, it) }
+
             val manager = AppWidgetManager.getInstance(context)
             val ids = manager.getAppWidgetIds(ComponentName(context, Claude10Widget::class.java))
-            if (ids.isNotEmpty()) update(context, manager, ids)
+            if (ids.isNotEmpty()) update(context, manager, ids) else scheduleNextExpiry(context)
         }
     }
 }

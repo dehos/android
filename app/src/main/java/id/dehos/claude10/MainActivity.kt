@@ -161,7 +161,8 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         webView?.onResume()
         refreshChips()
-        Claude10Widget.refreshAll(this)
+        // Sedang membuka aplikasi: limit yang baru selesai tidak perlu notifikasi.
+        Claude10Widget.refreshAll(this, notify = false)
     }
 
     override fun onDestroy() {

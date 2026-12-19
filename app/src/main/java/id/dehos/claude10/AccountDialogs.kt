@@ -1,8 +1,14 @@
 package id.dehos.claude10
 
+import android.Manifest
+import android.app.Activity
 import android.app.TimePickerDialog
 import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
 import android.text.InputFilter
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 import android.widget.EditText
 import android.widget.FrameLayout
 import androidx.appcompat.app.AlertDialog
@@ -57,6 +63,7 @@ object AccountDialogs {
                     target.add(Calendar.DAY_OF_YEAR, 1)
                 }
                 store.setLimitUntil(slot, target.timeInMillis)
+                requestNotificationPermission(context)
                 Claude10Widget.refreshAll(context)
                 onDone()
             },
@@ -66,6 +73,19 @@ object AccountDialogs {
         ).apply {
             setTitle("${store.label(slot)} bisa dipakai lagi jam")
             show()
+        }
+    }
+
+    /** Android 13+: minta izin notifikasi saat pertama kali menandai limit. */
+    private fun requestNotificationPermission(context: Context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        val activity = context as? Activity ?: return
+        if (ContextCompat.checkSelfPermission(activity, Manifest.permission.POST_NOTIFICATIONS)
+            != PackageManager.PERMISSION_GRANTED
+        ) {
+            ActivityCompat.requestPermissions(
+                activity, arrayOf(Manifest.permission.POST_NOTIFICATIONS), 10
+            )
         }
     }
 

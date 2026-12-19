@@ -44,6 +44,25 @@ class AccountStore(context: Context) {
         }.apply()
     }
 
+    /**
+     * Slot yang jam limitnya sudah lewat. Penandanya dihapus sehingga setiap limit
+     * hanya dilaporkan satu kali (untuk notifikasi).
+     */
+    fun popExpiredLimits(): List<Int> {
+        val now = System.currentTimeMillis()
+        val expired = mutableListOf<Int>()
+        val editor = prefs.edit()
+        for (slot in 0 until SLOT_COUNT) {
+            val t = prefs.getLong("limit_$slot", 0L)
+            if (t in 1..now) {
+                expired.add(slot)
+                editor.remove("limit_$slot")
+            }
+        }
+        editor.apply()
+        return expired
+    }
+
     /** Teks seperti "14:30" atau "Besok 02:15"; null jika tidak sedang limit. */
     fun limitText(slot: Int): String? {
         val t = limitUntil(slot) ?: return null
